@@ -1,0 +1,100 @@
+# DreamSourceLab DSCope M454 — Native `libsigrok` Driver
+
+Native **libsigrok** hardware driver (`dreamsourcelab-dscope-m454`) and standalone Python diagnostic tools for the **DreamSourceLab DSCope M454** (`VID 0x2A0E`, `PID 0x0080`, WCH CH569 + Xilinx Spartan-6 `XC6SLX16`, 4 analog BNC channels + 8 digital logic channels).
+
+## Supported Features
+
+- **12 MSO Channels:**
+  - `D0..D7` (`Logic` channel group, configurable threshold `0.0–5.0 V`, default `1.4 V`)
+  - `CH1..CH4` (individual analog channel groups, 12 `V/div` ranges from `1 mV/div` to `5 V/div`, `DC`/`AC` coupling, `20 MHz` bandwidth limit)
+- **Sample Rates:** 17 rates from `1 kHz` to `100 MHz` (matched `ADIV`/`DDIV` dividers)
+- **Acquisition Modes:**
+  - **Buffer Mode** (`data_source=Buffer`, `HW_BASE_MODE = 0x0000`): Up to `100 MHz` on-board SDRAM capture (up to `16 MB` / `4M` samples with `64 KB` chunked async URBs) with rising/falling analog edge trigger on `CH1..CH4`
+  - **Continuous / Hardware Stream Mode** (`data_source=Stream` / `SR_CONF_CONTINUOUS`, `HW_BASE_MODE = 0x0006`): Unbounded real-time USB streaming up to `10 MHz` / `1G` samples (verified live up to `5 MHz` on all 12 channels = `25 MB/s`, and `10 kHz..100 kHz` with `4 KB`/`60 KB` low-latency URBs)
+- **Factory Zero Calibration:** Automatically reads per-channel zero-offset calibration (`0x0CAB`) from on-board EEPROM
+- **FPGA Boot & Security Handshake:** Automatic bitstream upload (`dreamsourcelab-dscope-m454.bin`) and EEPROM→FPGA security unlock (`SEC_PASS`)
+- **Robust Stop & Recovery:** Clean stream/buffer stop (`0x01=0x0000` → `0x02=0x0008` → `0x02=0x0004`), `64 KB` `EP 0x86` drain, `EP 0x84` arbitration stall recovery, and out-of-range setting clamping
+
+## Repository Layout
+
+| Path | Description |
+|---|---|
+| `driver/dreamsourcelab-dscope-m454/` | Native `libsigrok` C driver (`protocol.h`, `protocol.c`, `api.c`) |
+| `scripts/apply-to-libsigrok.sh` | Applies the driver to any upstream `sigrokproject/libsigrok` checkout |
+| `tools/sigrok-fwextract-dreamsourcelab-dscope-m454` | Turnkey extractor that locates & installs `dreamsourcelab-dscope-m454.bin` from a local `DSWave.exe` |
+| `tools/extract_dslz_lz4.py` | Generic `DSLZ` payload inspector/extractor for `DSWave.exe` |
+| `tools/m454_probe.py` | Standalone `libusb-1.0` probe, FPGA boot & `SEC_PASS` verification tool |
+| `tools/m454_capture.py` | Standalone multi-channel capture script with CSV export |
+| `udev/60-dreamsourcelab-m454.rules` | Linux / WSL2 udev rule for non-root USB access |
+| `.github/workflows/build.yml` | GitHub Actions CI building **Linux** and **Windows (MSYS2 UCRT64)** artifacts |
+
+---
+
+## Firmware Setup (Required Once)
+
+The proprietary Spartan-6 (`XC6SLX16`) FPGA bitstream is **not** redistributed in this repository. Extract it directly from your own local DreamSourceLab **DSWave** installation using the included Python 3 stdlib extractor (no external packages required):
+
+```bash
+# Auto-detect DSWave.exe and install directly into the sigrok firmware directory:
+python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+
+# Or specify an explicit path to DSWave.exe / output file:
+python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "/path/to/DSWave.exe" -o dreamsourcelab-dscope-m454.bin
+```
+
+Expected output: `dreamsourcelab-dscope-m454.bin` (`466,408` bytes, Xilinx Spartan-6 `XC6SLX16`, `IDCODE 0x04002093`, SHA-256 `f45a97ea44ffda110cffc659eaba250d191985f7e60fdfcbd153b57372e9cfa1`).
+
+Firmware search paths used by `libsigrok`:
+- **Linux / WSL2:** `~/.local/share/sigrok-firmware/dreamsourcelab-dscope-m454.bin` (or `/usr/local/share/sigrok-firmware/dreamsourcelab-dscope-m454.bin`)
+- **Windows:** `C:\ProgramData\sigrok-firmware\dreamsourcelab-dscope-m454.bin` (or `<install-dir>\share\sigrok-firmware\dreamsourcelab-dscope-m454.bin`)
+
+---
+
+## Building from Source (Linux / WSL2)
+
+```bash
+git clone --depth 1 https://github.com/sigrokproject/libsigrok.git
+./scripts/apply-to-libsigrok.sh ./libsigrok
+cd libsigrok
+./autogen.sh
+./configure --enable-cxx --disable-python --disable-ruby --disable-java
+make -j$(nproc)
+sudo make install && sudo ldconfig
+```
+
+Install the udev rule for non-root USB access:
+
+```bash
+sudo install -Dm644 udev/60-dreamsourcelab-m454.rules /etc/udev/rules.d/60-dreamsourcelab-m454.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Quick verification:
+
+```bash
+sigrok-cli -d dreamsourcelab-dscope-m454 --show
+# Buffer Mode (up to 100 MHz)
+sigrok-cli -d dreamsourcelab-dscope-m454 --config samplerate=1M --samples 8192 -o capture.sr
+# Continuous / Hardware Stream Mode (real-time streaming)
+sigrok-cli -d dreamsourcelab-dscope-m454 --config samplerate=100k --continuous -o stream.sr
+sigrok-cli -d dreamsourcelab-dscope-m454 --config data_source=Stream --config samplerate=1M --samples 100000 -o stream.sr
+# PulseView (switch Buffer / Stream under Configure Device (wrench) -> Data source)
+pulseview -d dreamsourcelab-dscope-m454
+```
+
+---
+
+## Running Natively on Windows (CI Artifacts)
+
+1. Download the `dscope-m454-sigrok-windows-x86_64` artifact from **GitHub Actions** and unzip it.
+2. Ensure the WinUSB driver is bound to `VID 2A0E / PID 0080` (installed automatically by DreamSourceLab DSWave; detach from `usbipd` if previously attached to WSL2).
+3. Place `dreamsourcelab-dscope-m454.bin` in `share\sigrok-firmware\` inside the unzipped folder (or `C:\ProgramData\sigrok-firmware\`).
+4. Run `bin\sigrok-cli.exe -d dreamsourcelab-dscope-m454 --show` or `bin\pulseview.exe`.
+
+---
+
+## License & Disclaimer
+
+- This driver and all accompanying scripts/tools are licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), matching `libsigrok` — see [LICENSE](LICENSE).
+- This is an independent open-source interoperability project and is **not affiliated with, endorsed by, or supported by DreamSourceLab**. "DreamSourceLab", "DSCope", and "DSWave" are trademarks of their respective owners.
+- No proprietary firmware, bitstreams, or vendor binaries are included in this repository.

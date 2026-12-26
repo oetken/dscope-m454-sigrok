@@ -1,0 +1,256 @@
+name: Build Linux & Windows
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-24.04
+    env:
+      PREFIX: /tmp/sigrok-linux
+    steps:
+      - name: Checkout driver repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf autoconf-archive automake libtool pkg-config cmake ninja-build \
+            build-essential git doxygen ca-certificates \
+            libglib2.0-dev libglibmm-2.4-dev libusb-1.0-0-dev libzip-dev \
+            libserialport-dev libhidapi-dev libftdi1-dev \
+            libboost-dev libboost-filesystem-dev libboost-serialization-dev \
+            libboost-system-dev libboost-test-dev \
+            qtbase5-dev qttools5-dev libqt5svg5-dev python3-dev
+
+      - name: Build libsigrok (with dreamsourcelab-dscope-m454)
+        run: |
+          git clone --depth 1 https://github.com/sigrokproject/libsigrok.git /tmp/libsigrok
+          ./scripts/apply-to-libsigrok.sh /tmp/libsigrok
+          cd /tmp/libsigrok
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}" --enable-cxx --disable-python --disable-ruby --disable-java
+          make -j"$(nproc)"
+          make install
+
+      - name: Build libsigrokdecode
+        run: |
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
+          git clone --depth 1 https://github.com/sigrokproject/libsigrokdecode.git /tmp/libsigrokdecode
+          cd /tmp/libsigrokdecode
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}"
+          make -j"$(nproc)"
+          make install
+
+      - name: Build sigrok-cli
+        run: |
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
+          git clone --depth 1 https://github.com/sigrokproject/sigrok-cli.git /tmp/sigrok-cli
+          cd /tmp/sigrok-cli
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}"
+          make -j"$(nproc)"
+          make install
+
+      - name: Build PulseView
+        run: |
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
+          git clone --depth 1 https://github.com/sigrokproject/pulseview.git /tmp/pulseview
+          cmake -S /tmp/pulseview -B /tmp/pulseview/build -G Ninja \
+            -DCMAKE_INSTALL_PREFIX="${PREFIX}" \
+            -DCMAKE_PREFIX_PATH="${PREFIX}" \
+            -DENABLE_TESTS=OFF \
+            -DDISABLE_WERROR=ON
+          cmake --build /tmp/pulseview/build -j"$(nproc)"
+          cmake --install /tmp/pulseview/build
+
+      - name: Smoke-test driver registration
+        run: |
+          export LD_LIBRARY_PATH="${PREFIX}/lib"
+          "${PREFIX}/bin/sigrok-cli" -L | grep -F "dreamsourcelab-dscope-m454"
+
+      - name: Package Linux artifact
+        run: |
+          mkdir -p "${PREFIX}/share/udev" "${PREFIX}/share/m454-tools"
+          cp LICENSE "${PREFIX}/"
+          {
+            echo "Third-party open-source components built into this archive:"
+            echo "  dreamsourcelab-dscope-m454 (GPL-3.0-or-later): https://github.com/${GITHUB_REPOSITORY} @ ${GITHUB_SHA}"
+            echo "  libsigrok (GPL-3.0-or-later):       https://github.com/sigrokproject/libsigrok @ $(git -C /tmp/libsigrok rev-parse HEAD)"
+            echo "  libsigrokdecode (GPL-3.0-or-later): https://github.com/sigrokproject/libsigrokdecode @ $(git -C /tmp/libsigrokdecode rev-parse HEAD)"
+            echo "  sigrok-cli (GPL-3.0-or-later):      https://github.com/sigrokproject/sigrok-cli @ $(git -C /tmp/sigrok-cli rev-parse HEAD)"
+            echo "  pulseview (GPL-3.0-or-later):       https://github.com/sigrokproject/pulseview @ $(git -C /tmp/pulseview rev-parse HEAD)"
+            echo ""
+            echo "Complete corresponding source code for all GPL/LGPL components is available from the upstream repositories listed above."
+          } > "${PREFIX}/THIRD-PARTY-SOURCES.txt"
+          cp udev/60-dreamsourcelab-m454.rules "${PREFIX}/share/udev/"
+          cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
+          tar -C /tmp -czf dscope-m454-sigrok-linux-x86_64.tar.gz sigrok-linux
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dscope-m454-sigrok-linux-x86_64
+          path: dscope-m454-sigrok-linux-x86_64.tar.gz
+          retention-days: 30
+
+  build-windows:
+    name: Windows (UCRT64 x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout driver repo
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            autoconf
+            autoconf-archive
+            automake
+            libtool
+            make
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-doxygen
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-glibmm
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-libzip
+            mingw-w64-ucrt-x86_64-libserialport
+            mingw-w64-ucrt-x86_64-hidapi
+            mingw-w64-ucrt-x86_64-libftdi
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Build libsigrok (with dreamsourcelab-dscope-m454)
+        run: |
+          export PREFIX=/tmp/sigrok-win
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/ucrt64/lib/pkgconfig"
+          export ACLOCAL_PATH="/ucrt64/share/aclocal:/usr/share/aclocal"
+          git clone --depth 1 https://github.com/sigrokproject/libsigrok.git /tmp/libsigrok
+          ./scripts/apply-to-libsigrok.sh /tmp/libsigrok
+          cd /tmp/libsigrok
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}" --enable-cxx --disable-python --disable-ruby --disable-java
+          make -j"$(nproc)"
+          make install
+
+      - name: Build libsigrokdecode
+        run: |
+          export PREFIX=/tmp/sigrok-win
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/ucrt64/lib/pkgconfig"
+          export ACLOCAL_PATH="/ucrt64/share/aclocal:/usr/share/aclocal"
+          git clone --depth 1 https://github.com/sigrokproject/libsigrokdecode.git /tmp/libsigrokdecode
+          cd /tmp/libsigrokdecode
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}"
+          make -j"$(nproc)"
+          make install
+
+      - name: Build sigrok-cli
+        run: |
+          export PREFIX=/tmp/sigrok-win
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/ucrt64/lib/pkgconfig"
+          export ACLOCAL_PATH="/ucrt64/share/aclocal:/usr/share/aclocal"
+          git clone --depth 1 https://github.com/sigrokproject/sigrok-cli.git /tmp/sigrok-cli
+          cd /tmp/sigrok-cli
+          ./autogen.sh
+          ./configure --prefix="${PREFIX}"
+          make -j"$(nproc)"
+          make install
+
+      - name: Build PulseView
+        run: |
+          export PREFIX=/tmp/sigrok-win
+          export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:/ucrt64/lib/pkgconfig"
+          git clone --depth 1 https://github.com/sigrokproject/pulseview.git /tmp/pulseview
+          cmake -S /tmp/pulseview -B /tmp/pulseview/build -G Ninja \
+            -DCMAKE_INSTALL_PREFIX="${PREFIX}" \
+            -DCMAKE_PREFIX_PATH="${PREFIX};/ucrt64" \
+            -DENABLE_TESTS=OFF \
+            -DDISABLE_WERROR=ON
+          cmake --build /tmp/pulseview/build -j"$(nproc)"
+          cmake --install /tmp/pulseview/build
+
+      - name: Bundle runtime DLLs and smoke-test
+        run: |
+          export PREFIX=/tmp/sigrok-win
+          # Copy Qt5 runtime plugins directly (avoids windeployqt ANGLE/libGLESv2 error on MSYS2)
+          for pdir in platforms styles imageformats iconengines; do
+            if [ -d "/ucrt64/share/qt5/plugins/${pdir}" ]; then
+              mkdir -p "${PREFIX}/bin/${pdir}"
+              cp -r "/ucrt64/share/qt5/plugins/${pdir}/." "${PREFIX}/bin/${pdir}/"
+            fi
+          done
+          test -f "${PREFIX}/bin/platforms/qwindows.dll"
+          # Collect UCRT64 runtime DLLs recursively for executables, libs, and Qt plugins
+          for pass in 1 2 3 4; do
+            added=0
+            for f in "${PREFIX}/bin/"*.exe "${PREFIX}/bin/"*.dll "${PREFIX}/bin/"*/*.dll; do
+              [ -f "$f" ] || continue
+              for dll in $(ldd "$f" | awk '/=> \/ucrt64\/bin\// {print $3}'); do
+                base="$(basename "$dll")"
+                if [ ! -f "${PREFIX}/bin/${base}" ]; then
+                  cp "$dll" "${PREFIX}/bin/${base}"
+                  added=$((added + 1))
+                fi
+              done
+            done
+            echo "Pass ${pass}: bundled ${added} DLL(s)"
+            [ "${added}" -eq 0 ] && break
+          done
+          # Bundle minimal Python stdlib for libsigrokdecode decoders on standalone Windows hosts
+          PY_VER=$(python3 -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}")')
+          mkdir -p "${PREFIX}/lib/${PY_VER}"
+          cp -r "/ucrt64/lib/${PY_VER}/." "${PREFIX}/lib/${PY_VER}/"
+          rm -rf "${PREFIX}/lib/${PY_VER}/test" "${PREFIX}/lib/${PY_VER}/idlelib" "${PREFIX}/lib/${PY_VER}/tkinter"
+          find "${PREFIX}/lib/${PY_VER}" -type d -name "__pycache__" -exec rm -rf {} +
+          mkdir -p "${PREFIX}/share/sigrok-firmware" "${PREFIX}/share/m454-tools"
+          cp LICENSE "${PREFIX}/"
+          {
+            echo "Third-party open-source components built/bundled into this archive:"
+            echo "  dreamsourcelab-dscope-m454 (GPL-3.0-or-later): https://github.com/${GITHUB_REPOSITORY} @ ${GITHUB_SHA}"
+            echo "  libsigrok (GPL-3.0-or-later):       https://github.com/sigrokproject/libsigrok @ $(git -C /tmp/libsigrok rev-parse HEAD)"
+            echo "  libsigrokdecode (GPL-3.0-or-later): https://github.com/sigrokproject/libsigrokdecode @ $(git -C /tmp/libsigrokdecode rev-parse HEAD)"
+            echo "  sigrok-cli (GPL-3.0-or-later):      https://github.com/sigrokproject/sigrok-cli @ $(git -C /tmp/sigrok-cli rev-parse HEAD)"
+            echo "  pulseview (GPL-3.0-or-later):       https://github.com/sigrokproject/pulseview @ $(git -C /tmp/pulseview rev-parse HEAD)"
+            echo "  MSYS2 UCRT64 runtime DLLs (Qt5 LGPL-3.0, GLib/libusb/libftdi/libserialport LGPL-2.1, Python PSF, Boost BSL, GCC runtime GPL-3.0+Exception):"
+            echo "    Sources & recipes: https://github.com/msys2/MINGW-packages"
+            echo ""
+            echo "Installed MSYS2 UCRT64 package versions:"
+            pacman -Q | grep '^mingw-w64-ucrt-x86_64-' || true
+          } > "${PREFIX}/THIRD-PARTY-SOURCES.txt"
+          cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
+          # Verify standalone execution (without /ucrt64/bin on PATH)
+          PATH="${PREFIX}/bin:/c/Windows/System32" "${PREFIX}/bin/sigrok-cli.exe" -L | grep -F "dreamsourcelab-dscope-m454"
+
+      - name: Package Windows artifact
+        run: |
+          cd /tmp
+          zip -r "${GITHUB_WORKSPACE}/dscope-m454-sigrok-windows-x86_64.zip" sigrok-win
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dscope-m454-sigrok-windows-x86_64
+          path: dscope-m454-sigrok-windows-x86_64.zip
+          retention-days: 30

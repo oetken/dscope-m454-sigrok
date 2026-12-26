@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+#
+# This file is part of the libsigrok dreamsourcelab-dscope-m454 driver project.
+#
+# Copyright (C) 2026 oetken
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Extract the DSCope M454 Spartan-6 FPGA bitstream from a local DSWave install.
+
+Usage:
+  sigrok-fwextract-dreamsourcelab-dscope-m454 [PATH_TO_DSWAVE_EXE_OR_DIR] [--install] [-o OUTPUT]
+
+Locates DSLZ-compressed payloads inside DSWave.exe, verifies each container's
+embedded SHA-256 digest, identifies the Xilinx Spartan-6 XC6SLX16 bitstream
+(IDCODE 0x04002093), and writes it as dreamsourcelab-dscope-m454.bin.
+
+Requires only Python 3 standard library (no external dependencies).
+"""
+
+import argparse
+import hashlib
+import os
+import pathlib
+import struct
+import sys
+
+OUTPUT_FILENAME = "dreamsourcelab-dscope-m454.bin"
+XC6SLX16_IDCODE = 0x04002093
+KNOWN_M454_SHA256 = {
+    "f45a97ea44ffda110cffc659eaba250d191985f7e60fdfcbd153b57372e9cfa1",
+}
+M454_EXPECTED_SIZE = 466408
+KNOWN_SPARTAN6_IDCODES = {
+    0x04001093: "Xilinx Spartan-6 XC6SLX9",
+    0x04002093: "Xilinx Spartan-6 XC6SLX16",
+    0x04004093: "Xilinx Spartan-6 XC6SLX25",
+    0x04008093: "Xilinx Spartan-6 XC6SLX45",
+}
+
+DEFAULT_SEARCH_PATHS = (
+    pathlib.Path(r"C:\Program Files\DSWave\DSWave.exe"),
+    pathlib.Path(r"C:\Program Files (x86)\DSWave\DSWave.exe"),
+    pathlib.Path("/mnt/c/Program Files/DSWave/DSWave.exe"),
+    pathlib.Path("/mnt/c/Program Files (x86)/DSWave/DSWave.exe"),
+)
+
+_BITREV_TABLE = bytes(int(f"{b:08b}"[::-1], 2) for b in range(256))
+
+
+def lz4_decompress_block(src: bytes, expected_size: int) -> tuple[bytes, int]:
+    """Decompress a single raw LZ4 block into expected_size bytes."""
+    out = bytearray()
+    i = 0
+    n = len(src)
+    while i < n and len(out) < expected_size:
+        token = src[i]
+        i += 1
+        lit_len = token >> 4
+        if lit_len == 15:
+            while i < n:
+                b = src[i]
+                i += 1
+                lit_len += b
+                if b != 255:
+                    break
+        if i + lit_len > n:
+            raise ValueError(f"Literal overrun at offset {i}")
+        out.extend(src[i : i + lit_len])
+        i += lit_len
+        if len(out) >= expected_size or i >= n:
+            break
+        if i + 2 > n:
+            raise ValueError(f"Truncated match offset at offset {i}")
+        offset = src[i] | (src[i + 1] << 8)
+        i += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError(f"Invalid match offset {offset} at offset {i}")
+        match_len = (token & 0x0F) + 4
+        if (token & 0x0F) == 15:
+            while i < n:
+                b = src[i]
+                i += 1
+                match_len += b
+                if b != 255:
+                    break
+        for _ in range(match_len):
+            out.append(out[-offset])
+    return bytes(out), i
+
+
+def inspect_bitstream(data: bytes) -> tuple[int | None, str]:
+    """Return (idcode_or_None, human_description) for an extracted payload."""
+    rev = data[:256].translate(_BITREV_TABLE)
+    idx = rev.find(b"\xaa\x99\x55\x66")
+    if idx != -1:
+        id_pos = rev.find(b"\x31\xc2", idx)
+        if id_pos != -1 and id_pos + 6 <= len(rev):
+            idcode = struct.unpack(">I", rev[id_pos + 2 : id_pos + 6])[0]
+            part = KNOWN_SPARTAN6_IDCODES.get(idcode, "Xilinx Spartan-6 (unknown part)")
+            return idcode, f"{part} (bit-reversed, IDCODE=0x{idcode:08X})"
+        return None, f"Xilinx bit-reversed bitstream (sync@{idx})"
+    if data[:256].find(b"\xaa\x99\x55\x66") != -1:
+        return None, "Xilinx normal-order bitstream"
+    return None, f"Non-Spartan-6 payload ({len(data)} B)"
+
+
+def resolve_dswave_exe(user_path: str | None) -> pathlib.Path:
+    if user_path:
+        p = pathlib.Path(user_path)
+        if p.is_dir():
+            p = p / "DSWave.exe"
+        if not p.is_file():
+            raise FileNotFoundError(f"DSWave.exe not found at: {p}")
+        return p
+    for candidate in DEFAULT_SEARCH_PATHS:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        "Could not auto-locate DSWave.exe. Pass the path to DSWave.exe (or its install folder)."
+    )
+
+
+def default_install_path() -> pathlib.Path:
+    if os.name == "nt":
+        progdata = os.environ.get("ProgramData", r"C:\ProgramData")
+        return pathlib.Path(progdata) / "sigrok-firmware" / OUTPUT_FILENAME
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = pathlib.Path(xdg_data) if xdg_data else pathlib.Path.home() / ".local" / "share"
+    return base / "sigrok-firmware" / OUTPUT_FILENAME
+
+
+def extract_m454_bitstream(exe_path: pathlib.Path) -> tuple[bytes, str, str]:
+    """Scan exe_path for DSLZ containers and return the verified XC6SLX16 bitstream."""
+    data = exe_path.read_bytes()
+    pos = 0
+    matches: list[tuple[bytes, str, str]] = []
+
+    while True:
+        idx = data.find(b"DSLZ", pos)
+        if idx == -1:
+            break
+        pos = idx + 4
+        if idx + 40 > len(data):
+            break
+        uncomp_size = struct.unpack(">I", data[idx + 4 : idx + 8])[0]
+        expected_sha = data[idx + 8 : idx + 40].hex()
+        if uncomp_size == 0 or uncomp_size > 32 * 1024 * 1024:
+            continue
+        try:
+            payload, _ = lz4_decompress_block(data[idx + 40 :], uncomp_size)
+        except ValueError:
+            continue
+        actual_sha = hashlib.sha256(payload).hexdigest()
+        if len(payload) != uncomp_size or actual_sha != expected_sha:
+            continue
+        idcode, desc = inspect_bitstream(payload)
+        print(f"  Found verified DSLZ payload ({len(payload)} B, sha256={actual_sha[:16]}...): {desc}")
+        if idcode == XC6SLX16_IDCODE:
+            matches.append((payload, actual_sha, desc))
+
+    if not matches:
+        raise RuntimeError(
+            f"No verified Xilinx Spartan-6 XC6SLX16 (IDCODE=0x{XC6SLX16_IDCODE:08X}) "
+            f"DSLZ bitstream found in {exe_path}"
+        )
+    # 1. Prefer exact known-verified M454 SHA-256 digest.
+    for item in matches:
+        if item[1] in KNOWN_M454_SHA256:
+            return item
+    # 2. Fall back to expected M454 XC6SLX16 bitstream size (466,408 B).
+    for item in matches:
+        if len(item[0]) == M454_EXPECTED_SIZE:
+            return item
+    # 3. Final fallback: first XC6SLX16 bitstream found.
+    if len(matches) > 1:
+        print(
+            f"Warning: {len(matches)} unknown XC6SLX16 bitstreams found; selecting the first match.",
+            file=sys.stderr,
+        )
+    return matches[0]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Extract dreamsourcelab-dscope-m454.bin from a local DSWave.exe installation."
+    )
+    parser.add_argument(
+        "dswave",
+        nargs="?",
+        default=None,
+        help="Path to DSWave.exe or DSWave install directory (auto-detected if omitted)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        help=f"Output file path or directory (default: ./{OUTPUT_FILENAME})",
+    )
+    parser.add_argument(
+        "--install",
+        action="store_true",
+        help="Install directly into the platform sigrok-firmware directory",
+    )
+    args = parser.parse_args()
+
+    try:
+        exe_path = resolve_dswave_exe(args.dswave)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Scanning {exe_path}...")
+    try:
+        payload, sha256_hex, desc = extract_m454_bitstream(exe_path)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.install:
+        out_path = default_install_path()
+    elif args.output:
+        p = pathlib.Path(args.output)
+        out_path = (p / OUTPUT_FILENAME) if p.is_dir() else p
+    else:
+        out_path = pathlib.Path.cwd() / OUTPUT_FILENAME
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(payload)
+    print(f"\nSaved {out_path} ({len(payload)} bytes)")
+    print(f"  FPGA   : {desc}")
+    print(f"  SHA-256: {sha256_hex}")
+    if not args.install:
+        print(f"\nTip: re-run with --install to place it directly in {default_install_path()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

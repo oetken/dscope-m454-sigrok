@@ -1,0 +1,2 @@
+# DreamSourceLab DSCope M454 (VID 0x2A0E, PID 0x0080)
+SUBSYSTEM=="usb", ATTR{idVendor}=="2a0e", ATTR{idProduct}=="0080", MODE="0666", TAG+="uaccess"
