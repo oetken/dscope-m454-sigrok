@@ -115,9 +115,24 @@ pulseview -d dreamsourcelab-dscope-m454
 ## Running Natively on Windows (CI Artifacts)
 
 1. Download the `dscope-m454-sigrok-windows-x86_64` artifact from **GitHub Actions** and unzip it.
-2. Ensure the WinUSB driver is bound to `VID 2A0E / PID 0080` (installed automatically by DreamSourceLab DSWave; detach from `usbipd` if previously attached to WSL2).
-3. Place `dreamsourcelab-dscope-m454.bin` in `share\sigrok-firmware\` inside the unzipped folder (or `C:\ProgramData\sigrok-firmware\`).
-4. Run `bin\sigrok-cli.exe -d dreamsourcelab-dscope-m454 --show` or `bin\pulseview.exe`.
+2. **USB Driver (WinUSB — no DSWave required):**
+   - `libsigrok` (`libusb-1.0`) uses Microsoft's built-in **WinUSB** driver.
+   - If you do **not** have DSWave installed (or Windows shows an unknown USB device for `VID 2A0E / PID 0080`), install the WinUSB driver independently using **[Zadig](https://zadig.akeo.ie/)** (open-source, standard sigrok method):
+     1. Plug in the DSCope M454 (if previously attached to WSL2 via `usbipd`, run `usbipd detach` first).
+     2. Open **Zadig** → enable **Options → List All Devices**.
+     3. Select the DSCope M454 (`USB ID: 2A0E 0080`).
+     4. Choose **WinUSB** as the target driver and click **Install Driver** / **Replace Driver**.
+   - *(Note: If DreamSourceLab DSWave is already installed, it uses WinUSB as well, so both work seamlessly without switching drivers.)*
+3. **Install FPGA Firmware (`dreamsourcelab-dscope-m454.bin`):**
+   - Place `dreamsourcelab-dscope-m454.bin` in one of:
+     - `<unzipped-folder>\sigrok-win\share\sigrok-firmware\` *(portable)*
+     - `C:\ProgramData\sigrok-firmware\` *(system-wide)*
+     - `%LOCALAPPDATA%\sigrok-firmware\` *(current user)*
+   - Or extract it from a local DSWave install via:
+     ```powershell
+     python share\m454-tools\sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+     ```
+4. Run `bin\sigrok-cli.exe -d dreamsourcelab-dscope-m454 --show` or `bin\pulseview.exe -d dreamsourcelab-dscope-m454`.
 
 ---
 
