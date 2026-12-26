@@ -244,6 +244,7 @@ struct dev_context {
 	int64_t head_recv_us;
 	gboolean ep84_recovered;
 	gboolean hw_stopped;
+	gboolean use_timer_source;
 };
 
 extern SR_PRIV const uint64_t m454_samplerates[];

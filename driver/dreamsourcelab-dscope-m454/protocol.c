@@ -911,7 +911,12 @@ static void finish_acquisition(const struct sr_dev_inst *sdi)
 	/* Guarantee FPGA/CH569 bus is cleanly aborted and flushed for next run. */
 	m454_abort_hardware(sdi);
 
-	usb_source_remove(sdi->session, drvc->sr_ctx);
+	if (devc->use_timer_source) {
+		sr_session_source_remove(sdi->session, -1);
+		devc->use_timer_source = FALSE;
+	} else {
+		usb_source_remove(sdi->session, drvc->sr_ctx);
+	}
 	std_session_send_df_end(sdi);
 	devc->state = M454_STATE_IDLE;
 }
@@ -1079,11 +1084,13 @@ SR_PRIV int m454_handle_events(int fd, int revents, void *cb_data)
 	const struct sr_dev_inst *sdi = cb_data;
 	struct dev_context *devc = sdi->priv;
 	struct drv_context *drvc = sdi->driver->context;
-	struct timeval tv = { 0, 0 };
+	struct timeval tv;
 
 	(void)fd;
 	(void)revents;
 
+	tv.tv_sec = 0;
+	tv.tv_usec = devc->use_timer_source ? 10000 : 0;
 	libusb_handle_events_timeout(drvc->sr_ctx->libusb_ctx, &tv);
 
 	if (devc->state == M454_STATE_RECV_DATA &&
@@ -1105,8 +1112,10 @@ SR_PRIV int m454_handle_events(int fd, int revents, void *cb_data)
 			g_usleep(2000);
 			m454_reg_write(sdi, M454_REG_BASE_ACTION, 0x0004);
 		}
-		if (devc->active_transfers == 0)
+		if (devc->active_transfers == 0) {
 			finish_acquisition(sdi);
+			return FALSE;
+		}
 	}
 
 	return TRUE;
@@ -1133,6 +1142,7 @@ SR_PRIV int m454_start_acquisition(const struct sr_dev_inst *sdi)
 	devc->block_rem_len = 0;
 	devc->ep84_recovered = FALSE;
 	devc->hw_stopped = FALSE;
+	devc->use_timer_source = FALSE;
 	devc->state = M454_STATE_WAIT_HEAD;
 
 	for (i = 0; i < M454_MAX_INFLIGHT_URBS; i++) {
@@ -1180,7 +1190,23 @@ SR_PRIV int m454_start_acquisition(const struct sr_dev_inst *sdi)
 		devc->active_transfers++;
 	}
 
-	usb_source_add(sdi->session, drvc->sr_ctx, 50, m454_handle_events, (void *)sdi);
+	ret = usb_source_add(sdi->session, drvc->sr_ctx, 50, m454_handle_events, (void *)sdi);
+	if (ret != SR_OK) {
+		/*
+		 * Upstream libusb on Windows does not support libusb_get_pollfds(),
+		 * so usb_source_add() fails. Fall back to a session timer source
+		 * that pumps libusb_handle_events_timeout() directly.
+		 */
+		sr_dbg("usb_source_add() unavailable; using session timer polling fallback.");
+		devc->use_timer_source = TRUE;
+		ret = sr_session_source_add(sdi->session, -1, 0, 0, m454_handle_events, (void *)sdi);
+		if (ret != SR_OK) {
+			sr_err("Failed to register session event source.");
+			devc->use_timer_source = FALSE;
+			m454_abort_transfers(sdi);
+			return SR_ERR;
+		}
+	}
 
 	devc->sync_counter++;
 	if (devc->sync_counter == 0)
