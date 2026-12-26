@@ -62,6 +62,29 @@ if "HW_DREAMSOURCELAB_DSCOPE_M454" not in mk:
     print(f"Patched {mk_path}")
 else:
     print(f"Already patched: {mk_path}")
+
+# 3. Preserve libsigrokcxx 0.5.x ABI symbol (non-const float*) for distro PulseView 0.4.2
+cxx_path = root / "bindings/cxx/classes.cpp"
+if cxx_path.is_file():
+    cxx = cxx_path.read_text(encoding="utf-8")
+    abi_marker = "_ZN6sigrok7Context20create_analog_packetESt6vectorISt10shared_ptrINS_7ChannelEESaIS4_EEPfjPKNS_8QuantityEPKNS_4UnitES1_IPKNS_12QuantityFlagESaISG_EE"
+    if abi_marker not in cxx:
+        abi_block = (
+            "\n#if defined(__GNUC__) && defined(__ELF__) && !defined(_WIN32)\n"
+            "/* Preserve libsigrokcxx 0.5.x ABI symbol (non-const float*) for distro PulseView 0.4.2. */\n"
+            "#pragma GCC diagnostic push\n"
+            "#pragma GCC diagnostic ignored \"-Wattribute-alias\"\n"
+            "extern \"C\" void\n"
+            f"{abi_marker}(void)\n"
+            "\t__attribute__((visibility(\"default\"), alias("
+            "\"_ZN6sigrok7Context20create_analog_packetESt6vectorISt10shared_ptrINS_7ChannelEESaIS4_EEPKfjPKNS_8QuantityEPKNS_4UnitES1_IPKNS_12QuantityFlagESaISH_EE\")));\n"
+            "#pragma GCC diagnostic pop\n"
+            "#endif\n"
+        )
+        cxx_path.write_text(cxx + abi_block, encoding="utf-8")
+        print(f"Patched {cxx_path} (0.5.x ABI compat alias)")
+    else:
+        print(f"Already patched: {cxx_path}")
 PY
 
 echo "Successfully applied dreamsourcelab-dscope-m454 driver to ${SIGROK_DIR}."

@@ -21,7 +21,8 @@ Native **libsigrok** hardware driver (`dreamsourcelab-dscope-m454`) and standalo
 |---|---|
 | `driver/dreamsourcelab-dscope-m454/` | Native `libsigrok` C driver (`protocol.h`, `protocol.c`, `api.c`) |
 | `scripts/apply-to-libsigrok.sh` | Applies the driver to any upstream `sigrokproject/libsigrok` checkout |
-| `packaging/build-deb.sh` | Packages a built `/opt/dscope-m454-sigrok` prefix + udev rules into a `.deb` package |
+| `packaging/build-libsigrok-deb.sh` | Builds `libsigrok-ds454_*.deb` (drop-in replacement for distro `libsigrok4(t64)` & `libsigrokcxx4(t64)`) |
+| `packaging/build-deb.sh` | Packages a standalone `/opt/dscope-m454-sigrok` prefix + udev rules into `dscope-m454-sigrok_*.deb` |
 | `tools/sigrok-fwextract-dreamsourcelab-dscope-m454` | Turnkey extractor that locates & installs `dreamsourcelab-dscope-m454.bin` from a local `DSWave.exe` |
 | `tools/extract_dslz_lz4.py` | Generic `DSLZ` payload inspector/extractor for `DSWave.exe` |
 | `tools/m454_probe.py` | Standalone `libusb-1.0` probe, FPGA boot & `SEC_PASS` verification tool |
@@ -51,9 +52,22 @@ Firmware search paths used by `libsigrok`:
 
 ---
 
-## Installing via Debian Package (`.deb`)
+## Installing via Debian Packages (`.deb`)
 
-Download the `dscope-m454-sigrok-linux-deb` artifact from **GitHub Actions** (Ubuntu 24.04 `amd64`), then install:
+Two `.deb` packages are built automatically by **GitHub Actions** (Ubuntu 24.04 `amd64`):
+
+### Option A — Drop-in library replacement (`libsigrok-ds454`, recommended for distro `pulseview` / `sigrok-cli`)
+Download the `libsigrok-ds454-deb` artifact. It `Provides` / `Replaces` / `Conflicts` with distro `libsigrok4(t64)` and `libsigrokcxx4(t64)` (including ABI compatibility for distro `pulseview 0.4.2`) and installs udev rules + the firmware extractor:
+
+```bash
+sudo apt install ./libsigrok-ds454_*_amd64.deb
+sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+sigrok-cli -d dreamsourcelab-dscope-m454 --show
+pulseview -d dreamsourcelab-dscope-m454
+```
+
+### Option B — Standalone `/opt` bundle (`dscope-m454-sigrok`)
+Download the `dscope-m454-sigrok-linux-deb` artifact for a self-contained `/opt/dscope-m454-sigrok` build (with latest `sigrok-cli` and `PulseView`, zero conflicts with distro packages):
 
 ```bash
 sudo apt install ./dscope-m454-sigrok_*_amd64.deb
@@ -61,8 +75,6 @@ sigrok-fwextract-dreamsourcelab-dscope-m454 --install
 dscope-m454-sigrok-cli -d dreamsourcelab-dscope-m454 --show
 dscope-m454-pulseview -d dreamsourcelab-dscope-m454
 ```
-
-The `.deb` installs self-contained binaries under `/opt/dscope-m454-sigrok` (with wrapper commands in `/usr/local/bin` and the udev rule in `/etc/udev/rules.d/`), so it does **not** conflict with distro `sigrok-cli` or `pulseview` packages.
 
 ---
 

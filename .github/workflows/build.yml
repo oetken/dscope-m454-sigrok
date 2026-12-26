@@ -97,8 +97,9 @@ jobs:
           cp udev/60-dreamsourcelab-m454.rules "${PREFIX}/share/udev/"
           cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
           tar -C /opt -czf dscope-m454-sigrok-linux-x86_64.tar.gz dscope-m454-sigrok
-          chmod +x packaging/build-deb.sh
+          chmod +x packaging/build-deb.sh packaging/build-libsigrok-deb.sh
           DEB_VER="0.6.0+git$(date -u +%Y%m%d).$(git rev-parse --short HEAD)-1"
+          ./packaging/build-libsigrok-deb.sh "${PREFIX}" "${DEB_VER}" dist /tmp/libsigrok
           ./packaging/build-deb.sh "${PREFIX}" "${DEB_VER}" dist
 
       - name: Upload Linux tarball artifact
@@ -108,11 +109,18 @@ jobs:
           path: dscope-m454-sigrok-linux-x86_64.tar.gz
           retention-days: 30
 
-      - name: Upload Linux Debian package (.deb)
+      - name: Upload libsigrok-ds454 drop-in Debian package (.deb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsigrok-ds454-deb
+          path: dist/libsigrok-ds454_*.deb
+          retention-days: 30
+
+      - name: Upload standalone Linux Debian package (.deb)
         uses: actions/upload-artifact@v4
         with:
           name: dscope-m454-sigrok-linux-deb
-          path: dist/*.deb
+          path: dist/dscope-m454-sigrok_*.deb
           retention-days: 30
 
   build-windows:
