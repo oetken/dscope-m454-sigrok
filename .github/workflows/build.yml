@@ -27,6 +27,9 @@ jobs:
     env:
       PREFIX: /opt/dscope-m454-sigrok
       DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout driver repo
         uses: actions/checkout@v4
@@ -112,7 +115,7 @@ jobs:
           cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
           tar -C /opt -czf "dscope-m454-sigrok-${{ matrix.id }}-x86_64.tar.gz" dscope-m454-sigrok
           chmod +x packaging/build-deb.sh packaging/build-libsigrok-deb.sh
-          SHORT_SHA="${GITHUB_SHA:0:7}"
+          SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
           DEB_VER="0.6.0+git$(date -u +%Y%m%d).${SHORT_SHA}-1~${{ matrix.deb_suffix }}"
           ./packaging/build-libsigrok-deb.sh "${PREFIX}" "${DEB_VER}" dist /tmp/libsigrok
           ./packaging/build-deb.sh "${PREFIX}" "${DEB_VER}" dist
