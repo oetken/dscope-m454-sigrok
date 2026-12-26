@@ -20,32 +20,42 @@
 """Extract the DSCope M454 Spartan-6 FPGA bitstream from DSWave.exe or a DSWave installer.
 
 Usage:
-  sigrok-fwextract-dreamsourcelab-dscope-m454 [PATH_TO_DSWAVE_EXE_INSTALLER_OR_DIR] [--install] [-o OUTPUT]
+  sigrok-fwextract-dreamsourcelab-dscope-m454 [PATH_OR_URL] [--download] [--install] [-o OUTPUT]
 
 Supports:
-  - Installed DSWave.exe (or its installation directory)
+  - Direct download of the official DreamSourceLab DSWave installer (--download or URL)
   - Downloaded DSWave_*_setup.exe NSIS installer (unpacked via 7z/7zz/7za without installing)
+  - Installed DSWave.exe (or its installation directory)
   - .zip archive containing DSWave.exe
 
 Locates DSLZ-compressed payloads inside DSWave.exe, verifies each container's
 embedded SHA-256 digest, identifies the Xilinx Spartan-6 XC6SLX16 bitstream
 (IDCODE 0x04002093), and writes it as dreamsourcelab-dscope-m454.bin.
 
-Requires only Python 3 standard library (plus 7z/7zz/7za when reading an NSIS setup .exe).
+Requires only Python 3 standard library (plus 7z/7zz/7za when unpacking an NSIS setup .exe).
 """
 
 import argparse
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 import zipfile
 
 OUTPUT_FILENAME = "dreamsourcelab-dscope-m454.bin"
+DOWNLOAD_PAGES = (
+    "https://www.dreamsourcelab.com/download/",
+    "https://dreamsourcelab.cn/download/",
+)
+FALLBACK_INSTALLER_URL = "https://dreamsourcelab.cn/software/DSWave_v1.3.0_x64_setup.exe"
+USER_AGENT = "sigrok-fwextract-dreamsourcelab-dscope-m454/1.0"
 XC6SLX16_IDCODE = 0x04002093
 KNOWN_M454_SHA256 = {
     "f45a97ea44ffda110cffc659eaba250d191985f7e60fdfcbd153b57372e9cfa1",
@@ -125,6 +135,62 @@ def inspect_bitstream(data: bytes) -> tuple[int | None, str]:
     return None, f"Non-Spartan-6 payload ({len(data)} B)"
 
 
+def is_url(value: str | None) -> bool:
+    return bool(value and re.match(r"^https?://", value, re.IGNORECASE))
+
+
+def discover_dswave_installer_url() -> str:
+    """Query official DreamSourceLab download pages for the latest DSWave setup URL."""
+    href_re = re.compile(
+        r'href=["\']([^"\']*DSWave[^"\']*setup\.exe)["\']',
+        re.IGNORECASE,
+    )
+    ver_re = re.compile(r"v(\d+(?:\.\d+)*)", re.IGNORECASE)
+
+    def version_key(url: str) -> tuple[int, ...]:
+        m = ver_re.search(url)
+        return tuple(int(p) for p in m.group(1).split(".")) if m else (0,)
+
+    for page_url in DOWNLOAD_PAGES:
+        try:
+            req = urllib.request.Request(page_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            links = [urllib.parse.urljoin(page_url, m) for m in href_re.findall(html)]
+            if links:
+                links.sort(key=version_key, reverse=True)
+                return links[0]
+        except Exception as exc:
+            print(f"Note: could not query {page_url} ({exc})", file=sys.stderr)
+
+    return FALLBACK_INSTALLER_URL
+
+
+def download_file(url: str, dest: pathlib.Path) -> pathlib.Path:
+    """Download url to dest with simple progress output."""
+    print(f"Downloading {url}...")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        last_pct = -1
+        with dest.open("wb") as out:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total > 0:
+                    pct = int(done * 100 / total)
+                    if pct != last_pct and (pct % 10 == 0 or pct == 100):
+                        print(f"  {done / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} MiB ({pct}%)", flush=True)
+                        last_pct = pct
+        if total == 0:
+            print(f"  Downloaded {done / (1024 * 1024):.1f} MiB")
+    return dest
+
+
 def resolve_dswave_exe(user_path: str | None) -> pathlib.Path:
     if user_path:
         p = pathlib.Path(user_path)
@@ -137,7 +203,8 @@ def resolve_dswave_exe(user_path: str | None) -> pathlib.Path:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "Could not auto-locate DSWave.exe. Pass the path to DSWave.exe (or its install folder)."
+        "Could not auto-locate DSWave.exe. Pass the path to DSWave.exe / DSWave_*_setup.exe, "
+        "or use --download to fetch the official installer from DreamSourceLab."
     )
 
 
@@ -271,7 +338,12 @@ def main() -> int:
         "dswave",
         nargs="?",
         default=None,
-        help="Path to DSWave.exe, DSWave_*_setup.exe installer, .zip, or install folder (auto-detected if omitted)",
+        help="Path or URL to DSWave.exe, DSWave_*_setup.exe installer, .zip, or install folder (auto-detected if omitted)",
+    )
+    parser.add_argument(
+        "--download",
+        action="store_true",
+        help="Download the latest official DSWave installer from DreamSourceLab automatically (requires 7z)",
     )
     parser.add_argument(
         "-o",
@@ -287,13 +359,20 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        exe_path = resolve_dswave_exe(args.dswave)
-    except FileNotFoundError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    try:
-        payload, sha256_hex, desc = extract_m454_bitstream(exe_path)
+        if args.download or is_url(args.dswave):
+            if not find_7z() and not (args.dswave and args.dswave.lower().endswith(".zip")):
+                raise RuntimeError(
+                    "7-Zip (7z/7zz/7za) is required to unpack the downloaded NSIS installer. "
+                    "Install p7zip-full (Debian/Ubuntu) or 7-Zip (Windows) and re-run."
+                )
+            url = args.dswave if is_url(args.dswave) else discover_dswave_installer_url()
+            with tempfile.TemporaryDirectory() as dl_dir:
+                fname = pathlib.PurePosixPath(urllib.parse.urlparse(url).path).name or "DSWave_setup.exe"
+                dl_path = download_file(url, pathlib.Path(dl_dir) / fname)
+                payload, sha256_hex, desc = extract_m454_bitstream(dl_path)
+        else:
+            exe_path = resolve_dswave_exe(args.dswave)
+            payload, sha256_hex, desc = extract_m454_bitstream(exe_path)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

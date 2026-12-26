@@ -153,7 +153,7 @@ Installed-Size: ${INSTALLED_KB}
 Maintainer: oetken <oetken@users.noreply.github.com>
 Homepage: https://github.com/oetken/dscope-m454-sigrok
 Depends: ${DEPENDS_LINE}
-Recommends: python3
+Recommends: python3, p7zip-full | 7zip
 Suggests: sigrok-firmware-dreamsourcelab-dscope-m454
 Description: DreamSourceLab DSCope M454 driver, sigrok-cli, and PulseView
  Self-contained build of libsigrok (with the native dreamsourcelab-dscope-m454

@@ -34,17 +34,17 @@ Native **libsigrok** hardware driver (`dreamsourcelab-dscope-m454`) and standalo
 
 ## Firmware Setup (Required Once)
 
-The proprietary Spartan-6 (`XC6SLX16`) FPGA bitstream is **not** redistributed in this repository. Extract it directly from either an installed **DSWave.exe** or a downloaded **DSWave setup installer (`DSWave_v*_setup.exe`)** without running the installer (requires `7z`/`p7zip` when unpacking the NSIS setup `.exe`):
+The proprietary Spartan-6 (`XC6SLX16`) FPGA bitstream is **not** redistributed in this repository. Extract it directly from the official DreamSourceLab **DSWave** installer (downloaded automatically, from a local setup `.exe`, or from an existing `DSWave.exe` install — unpacking the NSIS setup `.exe` requires `7z`/`p7zip-full`):
 
 ```bash
-# Directly from a downloaded DSWave setup installer (no installation needed):
+# Download the official DSWave installer from DreamSourceLab, extract & install automatically:
+python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 --download --install
+
+# Or extract from an already downloaded DSWave setup installer (no installation needed):
 python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 DSWave_v1.3.0_x64_setup.exe --install
 
 # Or auto-detect an already installed DSWave.exe:
 python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 --install
-
-# Or write to a specific output file:
-python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "/path/to/DSWave.exe" -o dreamsourcelab-dscope-m454.bin
 ```
 
 Expected output: `dreamsourcelab-dscope-m454.bin` (`466,408` bytes, Xilinx Spartan-6 `XC6SLX16`, `IDCODE 0x04002093`, SHA-256 `f45a97ea44ffda110cffc659eaba250d191985f7e60fdfcbd153b57372e9cfa1`).
@@ -63,8 +63,8 @@ Two `.deb` packages are built automatically by **GitHub Actions** (Ubuntu 24.04 
 Download the `libsigrok-ds454-deb` artifact. It `Provides` / `Replaces` / `Conflicts` with distro `libsigrok4(t64)` and `libsigrokcxx4(t64)` (including ABI compatibility for distro `pulseview 0.4.2`) and installs udev rules + the firmware extractor:
 
 ```bash
-sudo apt install ./libsigrok-ds454_*_amd64.deb
-sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+sudo apt install ./libsigrok-ds454_*_amd64.deb p7zip-full
+sigrok-fwextract-dreamsourcelab-dscope-m454 --download --install
 sigrok-cli -d dreamsourcelab-dscope-m454 --show
 pulseview -d dreamsourcelab-dscope-m454
 ```
@@ -131,9 +131,9 @@ pulseview -d dreamsourcelab-dscope-m454
      - `<unzipped-folder>\sigrok-win\share\sigrok-firmware\` *(portable)*
      - `C:\ProgramData\sigrok-firmware\` *(system-wide)*
      - `%LOCALAPPDATA%\sigrok-firmware\` *(current user)*
-   - Or extract it from a local DSWave install via:
+   - Or download & extract automatically (requires [7-Zip](https://www.7-zip.org/)):
      ```powershell
-     python share\m454-tools\sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+     python share\m454-tools\sigrok-fwextract-dreamsourcelab-dscope-m454 --download --install
      ```
 4. Run `bin\sigrok-cli.exe -d dreamsourcelab-dscope-m454 --show` or `bin\pulseview.exe -d dreamsourcelab-dscope-m454`.
 
