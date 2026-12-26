@@ -11,10 +11,15 @@ jobs:
     name: Linux (x86_64)
     runs-on: ubuntu-24.04
     env:
-      PREFIX: /tmp/sigrok-linux
+      PREFIX: /opt/dscope-m454-sigrok
     steps:
       - name: Checkout driver repo
         uses: actions/checkout@v4
+
+      - name: Prepare install prefix
+        run: |
+          sudo mkdir -p "${PREFIX}"
+          sudo chown "$(id -u):$(id -g)" "${PREFIX}"
 
       - name: Install build dependencies
         run: |
@@ -75,7 +80,7 @@ jobs:
           export LD_LIBRARY_PATH="${PREFIX}/lib"
           "${PREFIX}/bin/sigrok-cli" -L | grep -F "dreamsourcelab-dscope-m454"
 
-      - name: Package Linux artifact
+      - name: Package Linux artifact (.tar.gz and .deb)
         run: |
           mkdir -p "${PREFIX}/share/udev" "${PREFIX}/share/m454-tools"
           cp LICENSE "${PREFIX}/"
@@ -91,13 +96,23 @@ jobs:
           } > "${PREFIX}/THIRD-PARTY-SOURCES.txt"
           cp udev/60-dreamsourcelab-m454.rules "${PREFIX}/share/udev/"
           cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
-          tar -C /tmp -czf dscope-m454-sigrok-linux-x86_64.tar.gz sigrok-linux
+          tar -C /opt -czf dscope-m454-sigrok-linux-x86_64.tar.gz dscope-m454-sigrok
+          chmod +x packaging/build-deb.sh
+          DEB_VER="0.6.0+git$(date -u +%Y%m%d).$(git rev-parse --short HEAD)-1"
+          ./packaging/build-deb.sh "${PREFIX}" "${DEB_VER}" dist
 
-      - name: Upload Linux artifact
+      - name: Upload Linux tarball artifact
         uses: actions/upload-artifact@v4
         with:
           name: dscope-m454-sigrok-linux-x86_64
           path: dscope-m454-sigrok-linux-x86_64.tar.gz
+          retention-days: 30
+
+      - name: Upload Linux Debian package (.deb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dscope-m454-sigrok-linux-deb
+          path: dist/*.deb
           retention-days: 30
 
   build-windows:

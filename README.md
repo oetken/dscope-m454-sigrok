@@ -21,6 +21,7 @@ Native **libsigrok** hardware driver (`dreamsourcelab-dscope-m454`) and standalo
 |---|---|
 | `driver/dreamsourcelab-dscope-m454/` | Native `libsigrok` C driver (`protocol.h`, `protocol.c`, `api.c`) |
 | `scripts/apply-to-libsigrok.sh` | Applies the driver to any upstream `sigrokproject/libsigrok` checkout |
+| `packaging/build-deb.sh` | Packages a built `/opt/dscope-m454-sigrok` prefix + udev rules into a `.deb` package |
 | `tools/sigrok-fwextract-dreamsourcelab-dscope-m454` | Turnkey extractor that locates & installs `dreamsourcelab-dscope-m454.bin` from a local `DSWave.exe` |
 | `tools/extract_dslz_lz4.py` | Generic `DSLZ` payload inspector/extractor for `DSWave.exe` |
 | `tools/m454_probe.py` | Standalone `libusb-1.0` probe, FPGA boot & `SEC_PASS` verification tool |
@@ -47,6 +48,21 @@ Expected output: `dreamsourcelab-dscope-m454.bin` (`466,408` bytes, Xilinx Spart
 Firmware search paths used by `libsigrok`:
 - **Linux / WSL2:** `~/.local/share/sigrok-firmware/dreamsourcelab-dscope-m454.bin` (or `/usr/local/share/sigrok-firmware/dreamsourcelab-dscope-m454.bin`)
 - **Windows:** `C:\ProgramData\sigrok-firmware\dreamsourcelab-dscope-m454.bin` (or `<install-dir>\share\sigrok-firmware\dreamsourcelab-dscope-m454.bin`)
+
+---
+
+## Installing via Debian Package (`.deb`)
+
+Download the `dscope-m454-sigrok-linux-deb` artifact from **GitHub Actions** (Ubuntu 24.04 `amd64`), then install:
+
+```bash
+sudo apt install ./dscope-m454-sigrok_*_amd64.deb
+sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+dscope-m454-sigrok-cli -d dreamsourcelab-dscope-m454 --show
+dscope-m454-pulseview -d dreamsourcelab-dscope-m454
+```
+
+The `.deb` installs self-contained binaries under `/opt/dscope-m454-sigrok` (with wrapper commands in `/usr/local/bin` and the udev rule in `/etc/udev/rules.d/`), so it does **not** conflict with distro `sigrok-cli` or `pulseview` packages.
 
 ---
 
