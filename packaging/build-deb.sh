@@ -25,8 +25,8 @@ trap 'rm -rf "${STAGE}" "${WORK}"' EXIT
 mkdir -p \
     "${STAGE}/DEBIAN" \
     "${STAGE}${INSTALL_PREFIX}" \
-    "${STAGE}/usr/local/bin" \
-    "${STAGE}/etc/udev/rules.d" \
+    "${STAGE}/usr/bin" \
+    "${STAGE}/usr/lib/udev/rules.d" \
     "${STAGE}/usr/share/applications" \
     "${STAGE}/usr/share/doc/${PKG_NAME}"
 
@@ -44,25 +44,25 @@ install -m 0644 "${REPO_ROOT}/tools/extract_dslz_lz4.py" \
     "${REPO_ROOT}/tools/m454_capture.py" \
     "${STAGE}${INSTALL_PREFIX}/share/m454-tools/"
 install -m 0644 "${REPO_ROOT}/udev/60-dreamsourcelab-m454.rules" \
-    "${STAGE}/etc/udev/rules.d/60-dreamsourcelab-m454.rules"
+    "${STAGE}/usr/lib/udev/rules.d/60-dscope-m454-sigrok.rules"
 
-# Install non-conflicting wrapper commands in /usr/local/bin
+# Install non-conflicting wrapper commands in /usr/bin
 if [ -x "${STAGE}${INSTALL_PREFIX}/bin/sigrok-cli" ]; then
-    cat > "${STAGE}/usr/local/bin/dscope-m454-sigrok-cli" <<EOF
+    cat > "${STAGE}/usr/bin/dscope-m454-sigrok-cli" <<EOF
 #!/bin/sh
 export LD_LIBRARY_PATH="${INSTALL_PREFIX}/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 exec "${INSTALL_PREFIX}/bin/sigrok-cli" "\$@"
 EOF
-    chmod 0755 "${STAGE}/usr/local/bin/dscope-m454-sigrok-cli"
+    chmod 0755 "${STAGE}/usr/bin/dscope-m454-sigrok-cli"
 fi
 
 if [ -x "${STAGE}${INSTALL_PREFIX}/bin/pulseview" ]; then
-    cat > "${STAGE}/usr/local/bin/dscope-m454-pulseview" <<EOF
+    cat > "${STAGE}/usr/bin/dscope-m454-pulseview" <<EOF
 #!/bin/sh
 export LD_LIBRARY_PATH="${INSTALL_PREFIX}/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 exec "${INSTALL_PREFIX}/bin/pulseview" "\$@"
 EOF
-    chmod 0755 "${STAGE}/usr/local/bin/dscope-m454-pulseview"
+    chmod 0755 "${STAGE}/usr/bin/dscope-m454-pulseview"
 
     cat > "${STAGE}/usr/share/applications/dscope-m454-pulseview.desktop" <<'EOF'
 [Desktop Entry]
@@ -78,7 +78,7 @@ EOF
 fi
 
 ln -s "${INSTALL_PREFIX}/share/m454-tools/sigrok-fwextract-dreamsourcelab-dscope-m454" \
-    "${STAGE}/usr/local/bin/sigrok-fwextract-dreamsourcelab-dscope-m454"
+    "${STAGE}/usr/bin/dscope-m454-fwextract"
 
 # Documentation & copyright
 install -m 0644 "${REPO_ROOT}/LICENSE" "${STAGE}/usr/share/doc/${PKG_NAME}/LICENSE"
@@ -141,7 +141,7 @@ if [ -n "${SHLIB_DEPS}" ]; then
     DEPENDS_LINE="${SHLIB_DEPS}, udev"
 fi
 
-INSTALLED_KB="$(du -sk "${STAGE}/opt" "${STAGE}/usr" "${STAGE}/etc" | awk '{s+=$1} END {print s}')"
+INSTALLED_KB="$(du -sk "${STAGE}/opt" "${STAGE}/usr" | awk '{s+=$1} END {print s}')"
 
 cat > "${STAGE}/DEBIAN/control" <<EOF
 Package: ${PKG_NAME}
@@ -166,11 +166,6 @@ Description: DreamSourceLab DSCope M454 driver, sigrok-cli, and PulseView
  bundled; extract it from a local DSWave install or install a firmware package.
 EOF
 chmod 0644 "${STAGE}/DEBIAN/control"
-
-cat > "${STAGE}/DEBIAN/conffiles" <<'EOF'
-/etc/udev/rules.d/60-dreamsourcelab-m454.rules
-EOF
-chmod 0644 "${STAGE}/DEBIAN/conffiles"
 
 cat > "${STAGE}/DEBIAN/postinst" <<'EOF'
 #!/bin/sh

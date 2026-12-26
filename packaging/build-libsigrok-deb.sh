@@ -59,7 +59,7 @@ mkdir -p \
     "${STAGE}/DEBIAN" \
     "${LIBDIR}" \
     "${STAGE}/usr/lib/udev/rules.d" \
-    "${STAGE}/usr/local/bin" \
+    "${STAGE}/usr/bin" \
     "${STAGE}/usr/share/doc/${PKG_NAME}"
 
 # Install libsigrok.so.4 and libsigrokcxx.so.4 with standard SONAME symlinks
@@ -85,9 +85,9 @@ fi
 install -m 0644 "${REPO_ROOT}/udev/60-dreamsourcelab-m454.rules" \
     "${STAGE}/usr/lib/udev/rules.d/60-dreamsourcelab-m454.rules"
 
-# Install turnkey firmware extractor CLI
+# Install turnkey firmware extractor CLI (Debian Policy: /usr/bin, not /usr/local/bin)
 install -m 0755 "${REPO_ROOT}/tools/sigrok-fwextract-dreamsourcelab-dscope-m454" \
-    "${STAGE}/usr/local/bin/sigrok-fwextract-dreamsourcelab-dscope-m454"
+    "${STAGE}/usr/bin/sigrok-fwextract-dreamsourcelab-dscope-m454"
 
 # Documentation & copyright
 install -m 0644 "${REPO_ROOT}/LICENSE" "${STAGE}/usr/share/doc/${PKG_NAME}/LICENSE"

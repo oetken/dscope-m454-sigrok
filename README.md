@@ -74,7 +74,7 @@ Download `dscope-m454-sigrok-ubuntu24.04-deb` or `dscope-m454-sigrok-debian-trix
 
 ```bash
 sudo apt install ./dscope-m454-sigrok_*_amd64.deb p7zip-full
-sigrok-fwextract-dreamsourcelab-dscope-m454 --download --install
+dscope-m454-fwextract --download --install
 dscope-m454-sigrok-cli -d dreamsourcelab-dscope-m454 --show
 dscope-m454-pulseview -d dreamsourcelab-dscope-m454
 ```
