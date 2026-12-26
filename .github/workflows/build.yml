@@ -8,25 +8,39 @@ on:
 
 jobs:
   build-linux:
-    name: Linux (x86_64)
+    name: Linux (${{ matrix.label }})
     runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: ubuntu24.04
+            label: Ubuntu 24.04 (Noble)
+            image: ubuntu:24.04
+            deb_suffix: ubuntu24.04
+          - id: debian-trixie
+            label: Debian 13 (Trixie)
+            image: debian:trixie
+            deb_suffix: debian13
     env:
       PREFIX: /opt/dscope-m454-sigrok
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Checkout driver repo
         uses: actions/checkout@v4
 
       - name: Prepare install prefix
         run: |
-          sudo mkdir -p "${PREFIX}"
-          sudo chown "$(id -u):$(id -g)" "${PREFIX}"
+          mkdir -p "${PREFIX}"
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             autoconf autoconf-archive automake libtool pkg-config cmake ninja-build \
-            build-essential git doxygen ca-certificates \
+            build-essential dpkg-dev git doxygen ca-certificates \
             libglib2.0-dev libglibmm-2.4-dev libusb-1.0-0-dev libzip-dev \
             libserialport-dev libhidapi-dev libftdi1-dev \
             libboost-dev libboost-filesystem-dev libboost-serialization-dev \
@@ -80,12 +94,12 @@ jobs:
           export LD_LIBRARY_PATH="${PREFIX}/lib"
           "${PREFIX}/bin/sigrok-cli" -L | grep -F "dreamsourcelab-dscope-m454"
 
-      - name: Package Linux artifact (.tar.gz and .deb)
+      - name: Package Linux artifacts (.tar.gz and .deb)
         run: |
           mkdir -p "${PREFIX}/share/udev" "${PREFIX}/share/m454-tools"
           cp LICENSE "${PREFIX}/"
           {
-            echo "Third-party open-source components built into this archive:"
+            echo "Third-party open-source components built into this archive (${{ matrix.label }}):"
             echo "  dreamsourcelab-dscope-m454 (GPL-3.0-or-later): https://github.com/${GITHUB_REPOSITORY} @ ${GITHUB_SHA}"
             echo "  libsigrok (GPL-3.0-or-later):       https://github.com/sigrokproject/libsigrok @ $(git -C /tmp/libsigrok rev-parse HEAD)"
             echo "  libsigrokdecode (GPL-3.0-or-later): https://github.com/sigrokproject/libsigrokdecode @ $(git -C /tmp/libsigrokdecode rev-parse HEAD)"
@@ -96,30 +110,36 @@ jobs:
           } > "${PREFIX}/THIRD-PARTY-SOURCES.txt"
           cp udev/60-dreamsourcelab-m454.rules "${PREFIX}/share/udev/"
           cp tools/*.py tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "${PREFIX}/share/m454-tools/"
-          tar -C /opt -czf dscope-m454-sigrok-linux-x86_64.tar.gz dscope-m454-sigrok
+          tar -C /opt -czf "dscope-m454-sigrok-${{ matrix.id }}-x86_64.tar.gz" dscope-m454-sigrok
           chmod +x packaging/build-deb.sh packaging/build-libsigrok-deb.sh
-          DEB_VER="0.6.0+git$(date -u +%Y%m%d).$(git rev-parse --short HEAD)-1"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          DEB_VER="0.6.0+git$(date -u +%Y%m%d).${SHORT_SHA}-1~${{ matrix.deb_suffix }}"
           ./packaging/build-libsigrok-deb.sh "${PREFIX}" "${DEB_VER}" dist /tmp/libsigrok
           ./packaging/build-deb.sh "${PREFIX}" "${DEB_VER}" dist
+
+      - name: Verify Debian package resolution with apt
+        run: |
+          apt-get -s install ./dist/libsigrok-ds454_*.deb pulseview sigrok-cli
+          apt-get -s install ./dist/dscope-m454-sigrok_*.deb
 
       - name: Upload Linux tarball artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dscope-m454-sigrok-linux-x86_64
-          path: dscope-m454-sigrok-linux-x86_64.tar.gz
+          name: dscope-m454-sigrok-${{ matrix.id }}-x86_64
+          path: dscope-m454-sigrok-${{ matrix.id }}-x86_64.tar.gz
           retention-days: 30
 
       - name: Upload libsigrok-ds454 drop-in Debian package (.deb)
         uses: actions/upload-artifact@v4
         with:
-          name: libsigrok-ds454-deb
+          name: libsigrok-ds454-${{ matrix.id }}-deb
           path: dist/libsigrok-ds454_*.deb
           retention-days: 30
 
       - name: Upload standalone Linux Debian package (.deb)
         uses: actions/upload-artifact@v4
         with:
-          name: dscope-m454-sigrok-linux-deb
+          name: dscope-m454-sigrok-${{ matrix.id }}-deb
           path: dist/dscope-m454-sigrok_*.deb
           retention-days: 30
 

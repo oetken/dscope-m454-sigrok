@@ -57,10 +57,10 @@ Firmware search paths used by `libsigrok`:
 
 ## Installing via Debian Packages (`.deb`)
 
-Two `.deb` packages are built automatically by **GitHub Actions** (Ubuntu 24.04 `amd64`):
+Separate `.deb` packages are built automatically by **GitHub Actions** for **Ubuntu 24.04 (Noble)** (`*-ubuntu24.04-deb`) and **Debian 13 (Trixie)** (`*-debian-trixie-deb`) so shared library dependencies (e.g. `libzip4t64` vs `libzip5`, Boost, Qt5) match each distribution cleanly:
 
 ### Option A — Drop-in library replacement (`libsigrok-ds454`, recommended for distro `pulseview` / `sigrok-cli`)
-Download the `libsigrok-ds454-deb` artifact. It `Provides` / `Replaces` / `Conflicts` with distro `libsigrok4(t64)` and `libsigrokcxx4(t64)` (including ABI compatibility for distro `pulseview 0.4.2`) and installs udev rules + the firmware extractor:
+Download `libsigrok-ds454-ubuntu24.04-deb` (Ubuntu 24.04) or `libsigrok-ds454-debian-trixie-deb` (Debian 13 Trixie). It `Provides` / `Replaces` / `Conflicts` with distro `libsigrok4(t64)` and `libsigrokcxx4(t64)` (including ABI compatibility for distro `pulseview 0.4.2`) and installs udev rules + the firmware extractor:
 
 ```bash
 sudo apt install ./libsigrok-ds454_*_amd64.deb p7zip-full
@@ -70,11 +70,11 @@ pulseview -d dreamsourcelab-dscope-m454
 ```
 
 ### Option B — Standalone `/opt` bundle (`dscope-m454-sigrok`)
-Download the `dscope-m454-sigrok-linux-deb` artifact for a self-contained `/opt/dscope-m454-sigrok` build (with latest `sigrok-cli` and `PulseView`, zero conflicts with distro packages):
+Download `dscope-m454-sigrok-ubuntu24.04-deb` or `dscope-m454-sigrok-debian-trixie-deb` for a self-contained `/opt/dscope-m454-sigrok` build (with latest `sigrok-cli` and `PulseView`, zero conflicts with distro packages):
 
 ```bash
-sudo apt install ./dscope-m454-sigrok_*_amd64.deb
-sigrok-fwextract-dreamsourcelab-dscope-m454 --install
+sudo apt install ./dscope-m454-sigrok_*_amd64.deb p7zip-full
+sigrok-fwextract-dreamsourcelab-dscope-m454 --download --install
 dscope-m454-sigrok-cli -d dreamsourcelab-dscope-m454 --show
 dscope-m454-pulseview -d dreamsourcelab-dscope-m454
 ```
