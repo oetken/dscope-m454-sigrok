@@ -34,13 +34,16 @@ Native **libsigrok** hardware driver (`dreamsourcelab-dscope-m454`) and standalo
 
 ## Firmware Setup (Required Once)
 
-The proprietary Spartan-6 (`XC6SLX16`) FPGA bitstream is **not** redistributed in this repository. Extract it directly from your own local DreamSourceLab **DSWave** installation using the included Python 3 stdlib extractor (no external packages required):
+The proprietary Spartan-6 (`XC6SLX16`) FPGA bitstream is **not** redistributed in this repository. Extract it directly from either an installed **DSWave.exe** or a downloaded **DSWave setup installer (`DSWave_v*_setup.exe`)** without running the installer (requires `7z`/`p7zip` when unpacking the NSIS setup `.exe`):
 
 ```bash
-# Auto-detect DSWave.exe and install directly into the sigrok firmware directory:
+# Directly from a downloaded DSWave setup installer (no installation needed):
+python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 DSWave_v1.3.0_x64_setup.exe --install
+
+# Or auto-detect an already installed DSWave.exe:
 python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 --install
 
-# Or specify an explicit path to DSWave.exe / output file:
+# Or write to a specific output file:
 python3 tools/sigrok-fwextract-dreamsourcelab-dscope-m454 "/path/to/DSWave.exe" -o dreamsourcelab-dscope-m454.bin
 ```
 
