@@ -29,6 +29,7 @@ static const uint32_t scanopts[] = {
 static const uint32_t drvopts[] = {
 	SR_CONF_OSCILLOSCOPE,
 	SR_CONF_LOGIC_ANALYZER,
+	SR_CONF_SIGNAL_GENERATOR,
 };
 
 static const uint32_t devopts[] = {
@@ -51,6 +52,28 @@ static const uint32_t devopts_cg_analog[] = {
 
 static const uint32_t devopts_cg_logic[] = {
 	SR_CONF_VOLTAGE_THRESHOLD | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+};
+
+static const uint32_t devopts_cg_awg[] = {
+	SR_CONF_ENABLED | SR_CONF_GET | SR_CONF_SET,
+	SR_CONF_PATTERN_MODE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+	SR_CONF_OUTPUT_FREQUENCY | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+	SR_CONF_AMPLITUDE | SR_CONF_GET | SR_CONF_SET,
+	SR_CONF_OFFSET | SR_CONF_GET | SR_CONF_SET,
+	SR_CONF_PHASE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+	SR_CONF_DUTY_CYCLE | SR_CONF_GET | SR_CONF_SET,
+};
+
+static const char *awg_wave_names[] = {
+	"Sine", "Triangle", "Square", "Noise",
+};
+
+static const double awg_freq_min_max_step[] = {
+	M454_AWG_MIN_FREQ_HZ, M454_AWG_MAX_FREQ_HZ, 0.1,
+};
+
+static const double awg_phase_min_max_step[] = {
+	0.0, 360.0, 0.1,
 };
 
 static const char *analog_channel_names[M454_NUM_ANALOG_CHANNELS] = {
@@ -84,6 +107,41 @@ static int cg_to_analog_idx(const struct dev_context *devc,
 	}
 
 	return -1;
+}
+
+static size_t m454_stream_samplerate_count(const struct sr_dev_inst *sdi)
+{
+	const struct dev_context *devc = sdi ? sdi->priv : NULL;
+	const GSList *l;
+	uint64_t bits_per_sample = 0, max_bps;
+	size_t i, count = 0;
+
+	if (sdi) {
+		for (l = sdi->channels; l; l = l->next) {
+			struct sr_channel *ch = l->data;
+			if (!ch->enabled)
+				continue;
+			if (ch->type == SR_CHANNEL_ANALOG)
+				bits_per_sample += 8;
+			else if (ch->type == SR_CHANNEL_LOGIC)
+				bits_per_sample += 1;
+		}
+	}
+	if (bits_per_sample == 0)
+		bits_per_sample = 8;
+
+	max_bps = (devc && devc->usb_speed >= LIBUSB_SPEED_SUPER)
+		? (M454_USB3_STREAM_MBPS * 1000000ULL)
+		: (M454_USB2_STREAM_MBPS * 1000000ULL);
+
+	for (i = 0; i < m454_num_samplerates; i++) {
+		if (m454_samplerates[i] * bits_per_sample <= max_bps)
+			count = i + 1;
+		else
+			break;
+	}
+
+	return (count > 0) ? count : 1;
 }
 
 static struct sr_dev_inst *m454_dev_new(void)
@@ -133,6 +191,16 @@ static struct sr_dev_inst *m454_dev_new(void)
 		devc->bw_limit[i] = FALSE;
 		devc->vpwm[i] = 0x0200;
 	}
+
+	/* 1-channel built-in Signal Generator (AWG, MCX jack). */
+	devc->awg_cg = sr_channel_group_new(sdi, "AWG", NULL);
+	devc->awg_enabled = FALSE;
+	devc->awg_wave = M454_AWG_WAVE_SINE;
+	devc->awg_freq_hz = M454_AWG_DEFAULT_FREQ_HZ;
+	devc->awg_amp_v = M454_AWG_DEFAULT_AMP_V;
+	devc->awg_offset_v = M454_AWG_DEFAULT_OFF_V;
+	devc->awg_phase_deg = M454_AWG_DEFAULT_PHASE;
+	devc->awg_duty_pct = M454_AWG_DEFAULT_DUTY;
 
 	sdi->priv = devc;
 	return sdi;
@@ -247,6 +315,12 @@ static int dev_open(struct sr_dev_inst *sdi)
 		return SR_ERR;
 	}
 
+	((struct dev_context *)sdi->priv)->usb_speed =
+		(enum libusb_speed)libusb_get_device_speed(libusb_get_device(usb->devhdl));
+
+	if (((struct dev_context *)sdi->priv)->awg_enabled)
+		m454_awg_apply(sdi);
+
 	return SR_OK;
 }
 
@@ -323,6 +397,32 @@ static int config_get(uint32_t key, GVariant **data,
 		default:
 			return SR_ERR_NA;
 		}
+	} else if (cg == devc->awg_cg) {
+		switch (key) {
+		case SR_CONF_ENABLED:
+			*data = g_variant_new_boolean(devc->awg_enabled);
+			break;
+		case SR_CONF_PATTERN_MODE:
+			*data = g_variant_new_string(awg_wave_names[devc->awg_wave]);
+			break;
+		case SR_CONF_OUTPUT_FREQUENCY:
+			*data = g_variant_new_double(devc->awg_freq_hz);
+			break;
+		case SR_CONF_AMPLITUDE:
+			*data = g_variant_new_double(devc->awg_amp_v);
+			break;
+		case SR_CONF_OFFSET:
+			*data = g_variant_new_double(devc->awg_offset_v);
+			break;
+		case SR_CONF_PHASE:
+			*data = g_variant_new_double(devc->awg_phase_deg);
+			break;
+		case SR_CONF_DUTY_CYCLE:
+			*data = g_variant_new_double(devc->awg_duty_pct);
+			break;
+		default:
+			return SR_ERR_NA;
+		}
 	} else {
 		ch_idx = cg_to_analog_idx(devc, cg);
 		if (ch_idx < 0)
@@ -356,11 +456,14 @@ static int config_set(uint32_t key, GVariant *data,
 	uint64_t val;
 
 	if (!cg) {
+		size_t n_stream_rates = m454_stream_samplerate_count(sdi);
+		uint64_t max_stream_rate = m454_samplerates[n_stream_rates - 1];
+
 		switch (key) {
 		case SR_CONF_CONTINUOUS:
 			devc->continuous_mode = g_variant_get_boolean(data);
-			if (devc->continuous_mode && devc->samplerate > SR_MHZ(10))
-				devc->samplerate = SR_MHZ(5);
+			if (devc->continuous_mode && devc->samplerate > max_stream_rate)
+				devc->samplerate = max_stream_rate;
 			else if (!devc->continuous_mode && devc->limit_samples > M454_MAX_SAMPLES)
 				devc->limit_samples = M454_MAX_SAMPLES;
 			break;
@@ -369,15 +472,15 @@ static int config_set(uint32_t key, GVariant *data,
 			if (idx < 0)
 				return SR_ERR_ARG;
 			devc->continuous_mode = (idx == 1);
-			if (devc->continuous_mode && devc->samplerate > SR_MHZ(10))
-				devc->samplerate = SR_MHZ(5);
+			if (devc->continuous_mode && devc->samplerate > max_stream_rate)
+				devc->samplerate = max_stream_rate;
 			else if (!devc->continuous_mode && devc->limit_samples > M454_MAX_SAMPLES)
 				devc->limit_samples = M454_MAX_SAMPLES;
 			break;
 		case SR_CONF_SAMPLERATE: {
 			unsigned int i, best = 0;
 			size_t n_rates = devc->continuous_mode
-				? M454_NUM_STREAM_SAMPLERATES
+				? n_stream_rates
 				: m454_num_samplerates;
 			uint64_t best_diff = UINT64_MAX;
 			val = g_variant_get_uint64(data);
@@ -436,6 +539,49 @@ static int config_set(uint32_t key, GVariant *data,
 		default:
 			return SR_ERR_NA;
 		}
+	} else if (cg == devc->awg_cg) {
+		double dval;
+		switch (key) {
+		case SR_CONF_ENABLED:
+			devc->awg_enabled = g_variant_get_boolean(data);
+			break;
+		case SR_CONF_PATTERN_MODE:
+			idx = std_str_idx(data, ARRAY_AND_SIZE(awg_wave_names));
+			if (idx < 0)
+				return SR_ERR_ARG;
+			devc->awg_wave = (enum m454_awg_wave)idx;
+			break;
+		case SR_CONF_OUTPUT_FREQUENCY:
+			dval = g_variant_get_double(data);
+			if (dval < M454_AWG_MIN_FREQ_HZ || dval > M454_AWG_MAX_FREQ_HZ)
+				return SR_ERR_ARG;
+			devc->awg_freq_hz = dval;
+			break;
+		case SR_CONF_AMPLITUDE:
+			dval = g_variant_get_double(data);
+			if (dval < 0.0 || dval > M454_AWG_MAX_VOLT)
+				return SR_ERR_ARG;
+			devc->awg_amp_v = dval;
+			break;
+		case SR_CONF_OFFSET:
+			dval = g_variant_get_double(data);
+			if (dval < 0.0 || dval > M454_AWG_MAX_VOLT)
+				return SR_ERR_ARG;
+			devc->awg_offset_v = dval;
+			break;
+		case SR_CONF_PHASE:
+			devc->awg_phase_deg = g_variant_get_double(data);
+			break;
+		case SR_CONF_DUTY_CYCLE:
+			dval = g_variant_get_double(data);
+			if (dval < 0.0 || dval > 100.0)
+				return SR_ERR_ARG;
+			devc->awg_duty_pct = dval;
+			break;
+		default:
+			return SR_ERR_NA;
+		}
+		return m454_awg_apply(sdi);
 	} else {
 		ch_idx = cg_to_analog_idx(devc, cg);
 		if (ch_idx < 0)
@@ -500,7 +646,7 @@ static int config_list(uint32_t key, GVariant **data,
 		case SR_CONF_SAMPLERATE:
 			*data = std_gvar_samplerates(m454_samplerates,
 				(devc && devc->continuous_mode)
-					? M454_NUM_STREAM_SAMPLERATES
+					? m454_stream_samplerate_count(sdi)
 					: m454_num_samplerates);
 			break;
 		case SR_CONF_TRIGGER_SOURCE:
@@ -519,6 +665,23 @@ static int config_list(uint32_t key, GVariant **data,
 			break;
 		case SR_CONF_VOLTAGE_THRESHOLD:
 			*data = std_gvar_min_max_step_thresholds(0.0, 5.0, 0.1);
+			break;
+		default:
+			return SR_ERR_NA;
+		}
+	} else if (devc && cg == devc->awg_cg) {
+		switch (key) {
+		case SR_CONF_DEVICE_OPTIONS:
+			*data = std_gvar_array_u32(ARRAY_AND_SIZE(devopts_cg_awg));
+			break;
+		case SR_CONF_PATTERN_MODE:
+			*data = g_variant_new_strv(ARRAY_AND_SIZE(awg_wave_names));
+			break;
+		case SR_CONF_OUTPUT_FREQUENCY:
+			*data = std_gvar_min_max_step_array(awg_freq_min_max_step);
+			break;
+		case SR_CONF_PHASE:
+			*data = std_gvar_min_max_step_array(awg_phase_min_max_step);
 			break;
 		default:
 			return SR_ERR_NA;

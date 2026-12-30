@@ -502,6 +502,89 @@ static size_t m454_calc_stream_urb_bytes(uint64_t block_bytes, gboolean slow_str
 	return (size_t)(lcm * (mult ? mult : 1));
 }
 
+static int m454_write_awg_reg(const struct sr_dev_inst *sdi, uint8_t sub_addr, uint16_t val)
+{
+	int ret;
+
+	ret = m454_reg_write(sdi, M454_REG_AWG_ADDR, sub_addr);
+	if (ret != SR_OK)
+		return ret;
+
+	return m454_reg_write(sdi, M454_REG_AWG_DATA, val);
+}
+
+static uint16_t m454_awg_volt_to_dac(double v)
+{
+	double clamped = v;
+	long code;
+
+	if (clamped < 0.0)
+		clamped = 0.0;
+	if (clamped > M454_AWG_MAX_VOLT)
+		clamped = M454_AWG_MAX_VOLT;
+
+	code = lround((clamped / M454_AWG_MAX_VOLT) * M454_AWG_DAC_SCALE * 1023.0);
+	if (code < 0)
+		code = 0;
+	if (code > 1023)
+		code = 1023;
+	return (uint16_t)code;
+}
+
+SR_PRIV int m454_awg_apply(const struct sr_dev_inst *sdi)
+{
+	struct dev_context *devc = sdi->priv;
+	struct sr_usb_dev_inst *usb = sdi->conn;
+	double v_high, v_low, phase_norm, duty_norm;
+	uint32_t fcw, phase, duty;
+	uint16_t high_dac, low_dac;
+	int ret;
+
+	if (!usb || !usb->devhdl || !devc->fpga_configured)
+		return SR_OK;
+
+	v_high = devc->awg_offset_v + (devc->awg_amp_v * 0.5);
+	v_low = devc->awg_offset_v - (devc->awg_amp_v * 0.5);
+	high_dac = m454_awg_volt_to_dac(v_high);
+	low_dac = m454_awg_volt_to_dac(v_low);
+	if (high_dac < low_dac)
+		high_dac = low_dac;
+
+	fcw = (uint32_t)llround(devc->awg_freq_hz * 40.0);
+
+	phase_norm = fmod(devc->awg_phase_deg, 360.0);
+	if (phase_norm < 0.0)
+		phase_norm += 360.0;
+	phase = (uint32_t)llround((phase_norm / 360.0) * 4000000000.0);
+
+	duty_norm = devc->awg_duty_pct;
+	if (duty_norm < 0.0)
+		duty_norm = 0.0;
+	if (duty_norm > 100.0)
+		duty_norm = 100.0;
+	duty = (uint32_t)llround((duty_norm / 100.0) * 4000000000.0);
+
+	/* Pause shadow-register updates while programming AWG parameters. */
+	ret = m454_write_awg_reg(sdi, M454_AWG_SWITCH, 1);
+	if (ret != SR_OK)
+		return ret;
+
+	if ((ret = m454_write_awg_reg(sdi, M454_AWG_MODE, 0)) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_WAVE, (uint16_t)devc->awg_wave)) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_FCW0, (uint16_t)(fcw & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_FCW1, (uint16_t)((fcw >> 16) & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_PHASE0, (uint16_t)(phase & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_PHASE1, (uint16_t)((phase >> 16) & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_DUTY0, (uint16_t)(duty & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_DUTY1, (uint16_t)((duty >> 16) & 0xFFFF))) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_HIGH, high_dac)) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_LOW, low_dac)) != SR_OK ||
+	    (ret = m454_write_awg_reg(sdi, M454_AWG_ENABLE, devc->awg_enabled ? 0x0003 : 0x0000)) != SR_OK)
+		return ret;
+
+	return m454_write_awg_reg(sdi, M454_AWG_SWITCH, 0);
+}
+
 SR_PRIV int m454_configure_acquisition(const struct sr_dev_inst *sdi)
 {
 	struct dev_context *devc = sdi->priv;

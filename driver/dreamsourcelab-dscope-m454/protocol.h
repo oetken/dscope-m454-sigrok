@@ -60,7 +60,8 @@
 #define M454_MAX_BUFFER_BYTES		(16ULL * 1024ULL * 1024ULL)
 #define M454_MAX_SAMPLES		4000000ULL
 #define M454_MAX_STREAM_SAMPLES		1000000000ULL
-#define M454_NUM_STREAM_SAMPLERATES	13	/* 1 kHz .. 10 MHz */
+#define M454_USB2_STREAM_MBPS		300ULL
+#define M454_USB3_STREAM_MBPS		1600ULL
 #define M454_DEFAULT_VDIV_IDX		9	/* 1 V/div */
 #define M454_DEFAULT_LOGIC_THR_V	1.4
 
@@ -91,6 +92,8 @@
 #define M454_REG_BASE_CTRL	0x01
 #define M454_REG_BASE_ACTION	0x02
 #define M454_REG_BASE_SYNC	0x03
+#define M454_REG_AWG_DATA	0x07
+#define M454_REG_AWG_ADDR	0x08
 #define M454_REG_TRIG_LUT_ADDR	0x09
 #define M454_REG_TRIG_LUT_DATA	0x0A
 #define M454_REG_TRIG_LUT_SHFT	0x0B
@@ -138,6 +141,30 @@
 #define M454_REG_ANA_VPWM(ch)	(0x43 + ((ch) * 0x10))
 #define M454_REG_ANA_CROSS(ch)	(0x44 + ((ch) * 0x10))
 
+/* Verified AWG indirect sub-registers (written via 0x08 addr, 0x07 data) */
+#define M454_AWG_WAVE		0x00
+#define M454_AWG_MODE		0x01
+#define M454_AWG_SWITCH		0x02
+#define M454_AWG_ENABLE		0x03
+#define M454_AWG_FCW0		0x04
+#define M454_AWG_FCW1		0x05
+#define M454_AWG_PHASE0		0x06
+#define M454_AWG_PHASE1		0x07
+#define M454_AWG_HIGH		0x08
+#define M454_AWG_LOW		0x09
+#define M454_AWG_DUTY0		0x0A
+#define M454_AWG_DUTY1		0x0B
+
+#define M454_AWG_MIN_FREQ_HZ	0.1
+#define M454_AWG_MAX_FREQ_HZ	20000000.0
+#define M454_AWG_DEFAULT_FREQ_HZ 1000.0
+#define M454_AWG_MAX_VOLT	3.0
+#define M454_AWG_DAC_SCALE	0.91525
+#define M454_AWG_DEFAULT_AMP_V	3.0
+#define M454_AWG_DEFAULT_OFF_V	1.5
+#define M454_AWG_DEFAULT_PHASE	0.0
+#define M454_AWG_DEFAULT_DUTY	50.0
+
 #define M454_HEAD_MAGIC		0x55555555u
 #define M454_TAIL_MAGIC		0xA500u
 
@@ -157,6 +184,13 @@ enum m454_trig_source {
 enum m454_trig_slope {
 	M454_TRIG_RISING = 0,
 	M454_TRIG_FALLING = 1,
+};
+
+enum m454_awg_wave {
+	M454_AWG_WAVE_SINE = 0,
+	M454_AWG_WAVE_TRIANGLE = 1,
+	M454_AWG_WAVE_SQUARE = 2,
+	M454_AWG_WAVE_NOISE = 3,
 };
 
 enum m454_acq_state {
@@ -191,8 +225,19 @@ struct dev_context {
 	/* Channel groups */
 	struct sr_channel_group *logic_cg;
 	struct sr_channel_group *analog_cg[M454_NUM_ANALOG_CHANNELS];
+	struct sr_channel_group *awg_cg;
+
+	/* Signal Generator (AWG) configuration */
+	gboolean awg_enabled;
+	enum m454_awg_wave awg_wave;
+	double awg_freq_hz;
+	double awg_amp_v;
+	double awg_offset_v;
+	double awg_phase_deg;
+	double awg_duty_pct;
 
 	/* Device boot & factory zero-calibration state */
+	enum libusb_speed usb_speed;
 	gboolean fpga_configured;
 	gboolean sec_unlocked;
 	gboolean lut_initialized;
@@ -260,6 +305,7 @@ SR_PRIV int m454_reg_read_u16(const struct sr_dev_inst *sdi, uint8_t addr,
 
 SR_PRIV void m454_abort_hardware(const struct sr_dev_inst *sdi);
 SR_PRIV int m454_ensure_booted(const struct sr_dev_inst *sdi);
+SR_PRIV int m454_awg_apply(const struct sr_dev_inst *sdi);
 SR_PRIV int m454_configure_acquisition(const struct sr_dev_inst *sdi);
 SR_PRIV int m454_start_acquisition(const struct sr_dev_inst *sdi);
 SR_PRIV int m454_stop_acquisition(const struct sr_dev_inst *sdi);
